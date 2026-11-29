@@ -352,6 +352,7 @@ class Aggregator:
         self.role_counts: Counter = Counter()
         self.idx = 0
         self.compaction_events: list[dict] = []
+        self.positional_compactions = 0
         self.last_compaction_idx: int | None = None
         self.sanitized_marker = False
 
@@ -436,6 +437,9 @@ class Aggregator:
                 if p.get("overflow"):
                     self.compactions["overflow"] += 1
                 self.last_compaction_idx = idx
+                positional = bool(p.get("positional"))
+                if positional:
+                    self.positional_compactions += 1
                 summary = str(p.get("summary") or "")
                 self.compaction_events.append({
                     "n": len(self.compaction_events) + 1,
@@ -444,7 +448,7 @@ class Aggregator:
                     "auto": bool(p.get("auto")),
                     "overflow": bool(p.get("overflow")),
                     "tail_start_id": p.get("tail_start_id"),
-                    "positional": bool(p.get("positional")),
+                    "positional": positional,
                     "summary_chars": len(summary),
                     "summary_head": " ".join(summary.split())[:90],
                     "verified": bool(summary),
@@ -535,13 +539,6 @@ class Aggregator:
                     f"компакция #{event['n']} без примыкающей сводки — границы могут быть неточны"
                 )
 
-        sess_cost = float(info.get("cost") or 0)
-        if abs(sess_cost - self.cost_sum) > max(0.01, abs(sess_cost) * 0.01):
-            warnings.append(
-                f"info.cost {sess_cost:.6f} != сумма по сообщениям {self.cost_sum:.6f} "
-                "(доверять сумме по сообщениям)"
-            )
-
         totals = {
             "cost": self.cost_sum,
             "input": sum(b["input"] for b in self.models.values()),
@@ -550,19 +547,64 @@ class Aggregator:
             "cache_read": sum(b["cache_read"] for b in self.models.values()),
             "cache_write": sum(b["cache_write"] for b in self.models.values()),
         }
+        sess_cost = float(info.get("cost") or 0)
         sess_tokens = info.get("tokens") or {}
+        cost_delta: float | None = None
+        if abs(sess_cost - self.cost_sum) > max(0.01, abs(sess_cost) * 0.01):
+            cost_delta = sess_cost - self.cost_sum
+        token_deltas: dict[str, int] = {}
         if sess_tokens:
             for field in ("input", "output", "reasoning"):
-                if int(sess_tokens.get(field) or 0) != totals[field]:
-                    warnings.append(
-                        f"info.tokens.{field} {sess_tokens.get(field)} != сумма {totals[field]}"
-                    )
+                value = int(sess_tokens.get(field) or 0)
+                if value != totals[field]:
+                    token_deltas[field] = value - totals[field]
             sess_cache = sess_tokens.get("cache") or {}
             for field, total in (("read", totals["cache_read"]), ("write", totals["cache_write"])):
-                if sess_cache.get(field) is not None and int(sess_cache.get(field) or 0) != total:
-                    warnings.append(
-                        f"info.tokens.cache.{field} {sess_cache.get(field)} != сумма {total}"
-                    )
+                if sess_cache.get(field) is not None:
+                    value = int(sess_cache.get(field) or 0)
+                    if value != total:
+                        token_deltas[f"cache.{field}"] = value - total
+
+        # In a v2 export the compaction call consumes tokens and cost that no
+        # message carries: the summary lives inside the compaction message, which
+        # has no usage fields. Session totals therefore exceed the message sum by
+        # design. Explaining that once is better than four alarm lines; a reverse
+        # gap (messages above session) is not explainable and stays a warning.
+        explainable = (self.positional_compactions > 0
+                       and (cost_delta is None or cost_delta >= 0)
+                       and all(delta >= 0 for delta in token_deltas.values()))
+        notes: list[str] = []
+        if explainable and (cost_delta is not None or token_deltas):
+            parts = []
+            if cost_delta is not None:
+                parts.append(f"cost +{cost_delta:.6f}")
+            parts.extend(f"{field} +{delta}" for field, delta in token_deltas.items())
+            notes.append(
+                f"v2: info учитывает {self.positional_compactions} вызов(а) компакции, "
+                "у которых нет сообщения (" + ", ".join(parts) + "); "
+                "это не обрезанный экспорт"
+            )
+        else:
+            if cost_delta is not None:
+                warnings.append(
+                    f"info.cost {sess_cost:.6f} != сумма по сообщениям {self.cost_sum:.6f} "
+                    "(доверять сумме по сообщениям)"
+                )
+            if sess_tokens:
+                for field in ("input", "output", "reasoning"):
+                    value = int(sess_tokens.get(field) or 0)
+                    if value != totals[field]:
+                        warnings.append(
+                            f"info.tokens.{field} {value} != сумма {totals[field]}"
+                        )
+                sess_cache = sess_tokens.get("cache") or {}
+                for field, total in (("read", totals["cache_read"]),
+                                     ("write", totals["cache_write"])):
+                    value = sess_cache.get(field)
+                    if value is not None and int(value) != total:
+                        warnings.append(
+                            f"info.tokens.cache.{field} {value} != сумма {total}"
+                        )
 
         self.biggest.sort(reverse=True)
         self.cost_messages.sort(reverse=True)
@@ -631,6 +673,7 @@ class Aggregator:
                 "cost_by_agent": cost_by_agent,
             },
             "warnings": warnings,
+            "notes": notes,
         }
 
 
@@ -1718,6 +1761,10 @@ def human(summary: dict, brief: bool = False) -> str:
             out.append(f"  - {w}")
     else:
         out.append("warnings    none")
+    if s.get("notes"):
+        out.append("notes")
+        for note in s["notes"]:
+            out.append(f"  - {note}")
     return "\n".join(out)
 
 
@@ -2222,6 +2269,39 @@ def selftest() -> int:
         v2_check = check_summary(v2_path, 1)
         ok(v2_check["compaction"] == 1 and v2_check["tail_index"] == 3,
            "v2: check-summary берёт ту же позиционную границу")
+
+        # --- v2 usage accounting: a compaction call has no message of its own ---
+        v2_usage = {"info": dict(info, cost=1.0,
+                                 tokens={"input": 1000, "output": 100, "reasoning": 10,
+                                         "cache": {"read": 0, "write": 0}}),
+                    "messages": [
+            {"id": "w0", "type": "assistant", "time": {"created": 1}, "finish": "stop",
+             "cost": 0.1, "tokens": {"input": 100, "output": 10, "reasoning": 1},
+             "model": {"id": "m", "providerID": "p"},
+             "content": [{"type": "text", "text": "x"}]},
+            {"id": "w1", "type": "compaction", "time": {"created": 2},
+             "status": "completed", "reason": "manual", "summary": "s"},
+        ]}
+        usage = analyse_data(v2_usage, "v2-usage.json")
+        ok(len([n for n in usage["notes"] if "компакции" in n]) == 1
+           and not any("компакции" in w for w in usage["warnings"])
+           and not any("info.tokens" in w or "info.cost" in w
+                       for w in usage["warnings"]),
+           "v2: расход компакции объясняется строкой в notes, а не четырьмя warning")
+
+        v2_usage["info"] = dict(info, cost=0.01,
+                                tokens={"input": 1, "output": 1, "reasoning": 0})
+        reversed_usage = analyse_data(v2_usage, "v2-usage-low.json")
+        ok(any("!= сумма" in w for w in reversed_usage["warnings"])
+           and not reversed_usage["notes"],
+           "v2: обратный перекос остаётся предупреждением")
+
+        v1_usage = analyse_data({"info": dict(info, cost=1.0, tokens={"input": 1000}),
+                                 "messages": [assistant("a1", 0.1, "m1")]},
+                                "v1-usage.json")
+        ok(any("info.tokens.input" in w for w in v1_usage["warnings"])
+           and not v1_usage["notes"],
+           "v1: расхождение по токенам предупреждается как раньше")
         empty_path = Path(td) / "empty-summary.json"
         empty_path.write_text(json.dumps({"info": dict(info, cost=0), "messages": [
             {"info": {"id": "e0", "role": "user", "time": {"created": 1}},

@@ -1,5 +1,15 @@
 # Changes
 
+## 0.17.1
+
+- v2 exports no longer print four usage warnings that describe one known fact. A
+  compaction call consumes tokens and cost that no message carries — the summary
+  lives inside the compaction message, which has no usage fields — so the session
+  totals exceed the message sum by design. The gap is reported once, under
+  `notes`, with the numbers and the compaction count, and it no longer counts as
+  friction. A reverse gap (messages above the session) stays a warning, and v1
+  exports keep the old per-field warnings unchanged.
+
 ## 0.17.0
 
 - Reads the v2 shape written by `opencode session export`: flat messages with
