@@ -155,6 +155,16 @@ def check_fixture(name: str, expected: dict, failures: list[str]) -> None:
         check("[truncated" in proc.stdout, "large tool output is truncated", failures)
         proc = run([str(path), "--dump", "--from-index", "1", "--count", "1", "--only", "text"])
         check("no text parts" in proc.stderr, "empty --only text explains where the content is", failures)
+    if name == "v2-empty-summary":
+        proc = run([str(path), "--show-summary", "2"])
+        check(proc.returncode == 0 and proc.stdout.strip() == "",
+              "empty v2 summary keeps its ordinal and prints nothing", failures)
+        check("empty" in proc.stderr.lower(), "empty v2 summary explains itself", failures)
+        proc = run([str(path), "--show-summary", "3"])
+        check(proc.returncode == 1, "ordinal beyond the compactions is an error", failures)
+        proc = run([str(path), "--compactions"])
+        check("#2" in proc.stdout and "#3" not in proc.stdout,
+              "compaction numbering stays 1..2", failures)
     if name == "sanitized-export":
         check(bool(overview.get("sanitized")), "sanitized flag detected", failures)
 

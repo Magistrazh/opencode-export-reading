@@ -451,7 +451,7 @@ class Aggregator:
                     "positional": positional,
                     "summary_chars": len(summary),
                     "summary_head": " ".join(summary.split())[:90],
-                    "verified": bool(summary),
+                    "verified": bool(summary) or positional,
                 })
 
         if role != "assistant":
@@ -1272,7 +1272,7 @@ def summary_numbers(path: Path) -> int:
         if (msg.get("info") or {}).get("mode") == "compaction":
             total += 1
             return
-        if any(p.get("type") == "compaction" and p.get("summary") for p in parts):
+        if any(p.get("type") == "compaction" and p.get("positional") for p in parts):
             total += 1
 
     stream_export(path, on_message)
@@ -1361,8 +1361,10 @@ def show_summary(path: Path, number: int) -> str:
     """Summary N in file order.
 
     v1 keeps the summary in the assistant message that follows the compaction
-    event; v2 keeps it inside the compaction message itself
-    (`summary` on the compaction part). Both are readable here.
+    event; v2 keeps it inside the compaction message itself (`summary` on the
+    compaction part). Both are readable here, and a v2 compaction always
+    consumes one ordinal even when its summary is empty, so N matches the
+    compaction number printed by --compactions.
     """
     seen = 0
     text = ""
@@ -1370,19 +1372,18 @@ def show_summary(path: Path, number: int) -> str:
     def on_message(idx: int, msg: dict):
         nonlocal seen, text
         parts = msg.get("parts") or []
-        summary = ""
         if (msg.get("info") or {}).get("mode") == "compaction":
             summary = "\n\n".join(
                 p.get("text", "") for p in parts if p.get("type") == "text"
             ).strip()
         else:
             inline = next(
-                (p for p in parts if p.get("type") == "compaction" and p.get("summary")),
+                (p for p in parts if p.get("type") == "compaction" and p.get("positional")),
                 None,
             )
-            summary = str(inline.get("summary") or "").strip() if inline else ""
-        if not summary and (msg.get("info") or {}).get("mode") != "compaction":
-            return
+            if inline is None:
+                return
+            summary = str(inline.get("summary") or "").strip()
         seen += 1
         if seen != number:
             return
@@ -2302,6 +2303,34 @@ def selftest() -> int:
         ok(any("info.tokens.input" in w for w in v1_usage["warnings"])
            and not v1_usage["notes"],
            "v1: расхождение по токенам предупреждается как раньше")
+
+        # --- v2: an empty summary still owns its compaction number ---
+        empty_v2 = Path(td) / "v2-empty-summary.json"
+        empty_v2.write_text(json.dumps({"info": dict(info, cost=0), "messages": [
+            {"id": "e0", "type": "user", "time": {"created": 1}, "text": "r0"},
+            {"id": "e1", "type": "compaction", "time": {"created": 2},
+             "status": "completed", "reason": "manual", "summary": "## Summary one"},
+            {"id": "e2", "type": "user", "time": {"created": 3}, "text": "r1"},
+            {"id": "e3", "type": "compaction", "time": {"created": 4},
+             "status": "completed", "reason": "manual", "summary": ""},
+            {"id": "e4", "type": "user", "time": {"created": 5}, "text": "r2"},
+            {"id": "e5", "type": "compaction", "time": {"created": 6},
+             "status": "completed", "reason": "manual", "summary": "## Summary three"},
+            {"id": "e6", "type": "user", "time": {"created": 7}, "text": "tail"},
+        ]}, ensure_ascii=False), encoding="utf-8")
+        ok(summary_numbers(empty_v2) == 3,
+           "v2: пустая сводка тоже занимает номер")
+        ok(show_summary(empty_v2, 2) == ""
+           and show_summary(empty_v2, 3).startswith("## Summary three"),
+           "v2: номера сводок совпадают с номерами компакций")
+        raises(lambda: show_summary(empty_v2, 4),
+               "v2: сводки сверх числа компакций нет")
+        empty_overview = analyse_file(empty_v2)
+        ok(all(e["verified"] for e in empty_overview["compaction_events"])
+           and not any("примыкающей сводки" in w for w in empty_overview["warnings"]),
+           "v2: позиционная граница не зависит от текста сводки")
+        raises(lambda: check_summary(empty_v2, 2),
+               "v2: check-summary про пустую сводку говорит отказом")
         empty_path = Path(td) / "empty-summary.json"
         empty_path.write_text(json.dumps({"info": dict(info, cost=0), "messages": [
             {"info": {"id": "e0", "role": "user", "time": {"created": 1}},

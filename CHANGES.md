@@ -1,5 +1,17 @@
 # Changes
 
+## 0.17.2
+
+- A v2 compaction with an empty summary keeps its ordinal: `--show-summary N`
+  and the other summary modes are numbered like `--compactions`, instead of
+  silently skipping such a compaction and shifting every later number.
+- A positional boundary no longer requires summary text to count as verified.
+  An empty v2 summary stops producing the false warning about an unverified
+  boundary; `--show-summary` still reports the empty summary and
+  `--check-summary` still refuses to compare nothing.
+- New golden fixture `v2-empty-summary` covers both: aligned ordinals and no
+  boundary warning.
+
 ## 0.17.1
 
 - v2 exports no longer print four usage warnings that describe one known fact. A

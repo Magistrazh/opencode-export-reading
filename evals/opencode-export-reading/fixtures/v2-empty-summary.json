@@ -1,0 +1,63 @@
+{
+  "info": {
+    "id": "ses_fixture",
+    "title": "fixture v2-empty-summary",
+    "directory": "fixture/project",
+    "agent": "build",
+    "version": "1.19.5",
+    "time": {
+      "created": 1700000000000,
+      "updated": 1700000009000
+    },
+    "cost": 0
+  },
+  "messages": [
+    {
+      "id": "u0",
+      "type": "user",
+      "time": {
+        "created": 1700000000000
+      },
+      "text": "before first",
+      "files": []
+    },
+    {
+      "id": "c1",
+      "type": "compaction",
+      "time": {
+        "created": 1700000000100
+      },
+      "status": "completed",
+      "reason": "manual",
+      "summary": "## Summary one"
+    },
+    {
+      "id": "u2",
+      "type": "user",
+      "time": {
+        "created": 1700000000200
+      },
+      "text": "between",
+      "files": []
+    },
+    {
+      "id": "c3",
+      "type": "compaction",
+      "time": {
+        "created": 1700000000300
+      },
+      "status": "completed",
+      "reason": "manual",
+      "summary": ""
+    },
+    {
+      "id": "u4",
+      "type": "user",
+      "time": {
+        "created": 1700000000400
+      },
+      "text": "tail",
+      "files": []
+    }
+  ]
+}

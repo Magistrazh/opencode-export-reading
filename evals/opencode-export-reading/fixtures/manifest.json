@@ -107,6 +107,23 @@
       "check_summary": 0
     }
   },
+  "v2-empty-summary": {
+    "purpose": "v2 compactions where one summary is empty; ordinals must stay aligned",
+    "messages": 5,
+    "compactions": 2,
+    "summary_state": "one empty",
+    "search": {
+      "query": "before",
+      "before_tail_hits": 1
+    },
+    "exit_codes": {
+      "timeline": 0,
+      "before_tail": 0,
+      "show_summary": 0,
+      "dump": 0,
+      "check_summary": 1
+    }
+  },
   "v2-compaction": {
     "purpose": "flat v2 export: positional boundary and inline summary",
     "messages": 6,

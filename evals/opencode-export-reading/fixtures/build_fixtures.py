@@ -158,6 +158,14 @@ def main() -> None:
         user("tail2", 4, "Rerun with --count 50."),
     ])
 
+    write("v2-empty-summary", [
+        v2_user("u0", 0, "before first"),
+        v2_compaction("c1", 1, "## Summary one"),
+        v2_user("u2", 2, "between"),
+        v2_compaction("c3", 3, ""),
+        v2_user("u4", 4, "tail"),
+    ])
+
     write("v2-compaction", [
         v2_user("u0", 0, "Lost v2 fact: SQLite chosen for the queue."),
         v2_assistant("a1", 1, "Noted."),
@@ -232,6 +240,14 @@ def main() -> None:
             "check_summary": {"warnings": 2, "sequences": 1},
             "exit_codes": {"timeline": 0, "before_tail": 0, "show_summary": 0,
                            "dump": 0, "check_summary": 0},
+        },
+        "v2-empty-summary": {
+            "purpose": "v2 compactions where one summary is empty; ordinals must stay aligned",
+            "messages": 5, "compactions": 2,
+            "summary_state": "one empty",
+            "search": {"query": "before", "before_tail_hits": 1},
+            "exit_codes": {"timeline": 0, "before_tail": 0, "show_summary": 0,
+                           "dump": 0, "check_summary": 1},
         },
         "v2-compaction": {
             "purpose": "flat v2 export: positional boundary and inline summary",
